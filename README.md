@@ -1,4 +1,16 @@
 <p align="center"><img src="docs/images/banner.webp" width="100%" alt="The bar over three wallpapers: its glass takes their colours while the pill shows music, a message and the volume"></p>
+> **This is a modified version of [fursonek/smooth](https://github.com/fursonek/smooth) 0.6.0**, changed by Vishal in December 2026. It is not
+> the official one. The licence is the same: [GNU GPL, version 3](LICENSE). What is different:
+>
+> - Login codes: "code" must be a whole word near the number, and notifications of Codex and T3 Code are not searched for codes.
+> - Codex limits: the newest reading is found in any session folder.
+> - AI limits that started over more than an hour ago are no longer shown as "just reset".
+> - A transparent background, under *Settings → Appearance → Background*.
+> - Start shows the name chosen in the settings.
+> - Smooth does not look for updates unless you switch it on. **An update from inside puts the official version in place of this one.**
+>
+> The download links below lead to the official version. For this one, build it yourself: `cargo build --release`.
+
 <h1 align="center">Smooth</h1>
 <p align="center">A shell for Windows 11: a floating bar of glass islands, and one pill that grows into whatever you need.</p>
 <p align="center"><a href="https://github.com/fursonek/smooth/releases/latest">Download</a> · <a href="https://discord.gg/ypYdthMUR6">Discord</a> · <a href="CHANGELOG.md">What is new</a></p>
