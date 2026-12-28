@@ -163,7 +163,7 @@ fn moment(v: &Value) -> Option<i64> {
         let away = z.get(1..3)?.parse::<i64>().ok()? * 3600 + z.get(4..6)?.parse::<i64>().ok()? * 60;
         t -= if z.starts_with('-') { -away } else { away };
     }
-    Some(t)
+    Some(t.max(0))
 }
 
 /// What Claude Code passes to a status line command on stdin.
@@ -442,6 +442,7 @@ mod tests {
         let m = |s: &str| moment(&Value::String(s.into()));
         assert_eq!(m("1970-01-01T02:00:00+02:00"), Some(0));
         assert_eq!(m("1970-01-01T00:00:05.250Z"), Some(5));
+        assert_eq!(m("0001-01-01T00:00:00Z"), Some(0), "how Go writes that there is none");
         assert_eq!(moment(&serde_json::json!(1_700_000_000_000i64)), Some(1_700_000_000));
         assert_eq!((m("soon"), m("1970-01-01T"), m("ąęśćżźółnń")), (None, None, None));
     }

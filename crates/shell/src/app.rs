@@ -1116,11 +1116,13 @@ impl App {
                     // A new account's lower usage is not a reset of the previous plan.
                     self.used_up.retain(|(id, _, _), _| id != "codex");
                 }
-                if st.accounts != accounts || st.found != found {
-                    (st.accounts, st.found) = (accounts, found);
+                let known = usage::known(accounts.clone(), util::now());
+                if st.accounts != known || st.found != found {
+                    (st.accounts, st.found) = (known, found);
                     self.dirty |= topic::LIMITS;
                 }
-                self.limits();
+                // A limit that is long over is not shown, but it is still told that it is back.
+                self.limits(&accounts);
             }
             Msg::Release(a) => self.newest(a),
             Msg::Fetched(v) => {
@@ -1963,11 +1965,11 @@ impl App {
         }
     }
     /// Say when a limit is nearly used up, and when it is back.
-    fn limits(&mut self) {
+    fn limits(&mut self, accounts: &[usage::Plan]) {
         let now = util::now();
-        let seats = usage::seats(&self.st.cfg.ai, &self.st.accounts);
+        let seats = usage::seats(&self.st.cfg.ai, accounts);
         let mut news = vec![];
-        for (p, seat) in self.st.accounts.iter().zip(seats) {
+        for (p, seat) in accounts.iter().zip(seats) {
             for w in &p.windows {
                 let is = w.current(now);
                 let was = self.used_up.insert((p.id.clone(), w.label.clone(), w.length), is.used);
