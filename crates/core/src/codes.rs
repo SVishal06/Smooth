@@ -15,6 +15,23 @@ const HINTS: &[&str] = &[
     "anmeldecode",
     "verificatiecode",
     "inlogcode",
+    "logincode",
+    "aanmeldcode",
+    "accesscode",
+    "pincode",
+    "prüfcode",
+    "codes",
+    "passcodes",
+    "*ngscodes",
+    "*onscode",
+    "*ffscode",
+    "*rollcode",
+    "*rolecode",
+    "*onskod*",
+    "*tskod*",
+    "*dskod*",
+    "*eskod*",
+    "pinkod*",
     "verification",
     "verify",
     "login",
@@ -85,7 +102,9 @@ fn hints(text: &str) -> Vec<(usize, usize)> {
             let (before, after) = (&low[..at], &low[at + word.len()..]);
             let starts = h.starts_with('*') || !(letter(before.chars().next_back()) && letter(word.chars().next()));
             let ends = h.ends_with('*') || !(letter(word.chars().next_back()) && letter(after.chars().next()));
-            if starts && ends {
+            // The name of a program says nothing about a number.
+            let program = *h == "code" && ["claude ", "visual studio ", "vs "].iter().any(|p| before.ends_with(p));
+            if starts && ends && !program {
                 let first = before.chars().count();
                 found.push((from[first], from[first + word.chars().count() - 1]));
             }
@@ -164,12 +183,16 @@ pub fn find(text: &str) -> Option<String> {
     let near = |at: usize, len: usize| {
         hints.iter().any(|&(first, last)| {
             let gap = if at > last { &bytes[last + 1..at] } else { &bytes[at + len..first.max(at + len)] };
-            let words = part(gap).replace("Rs. ", "Rs ");
-            gap.len() <= NEAR || words.len() <= SENTENCE && !["\n", "|", ". ", "! ", "? "].iter().any(|b| words.contains(b))
+            gap.len() <= NEAR
+                || gap.len() <= SENTENCE && {
+                    let words = part(gap).replace("Rs. ", "Rs ");
+                    words.len() <= SENTENCE && !["\n", "|", ". ", "! ", "? "].iter().any(|b| words.contains(b))
+                }
         })
     };
-    cands.retain(|(at, c)| near(*at, c.len()));
-    cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs())).map(|c| c.1)
+    // Only then: another number nearby must not take the place of a code that is too far away.
+    let best = cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs()));
+    best.filter(|(at, c)| near(*at, c.len())).map(|c| c.1)
 }
 
 #[cfg(test)]
@@ -308,6 +331,45 @@ mod tests {
         ] {
             assert_eq!(find(t), None, "{t}");
         }
+    }
+    #[test]
+    fn a_number_nearby_does_not_replace_a_code_far_away() {
+        for t in [
+            "Код для подтверждения перевода с карты 4521 на счёт получателя Иванов Иван Иванович в банке: 482913",
+            "Your code for card ending 4521 at Contoso Bank.\nPlease enter this number in the app to approve the payment you made today:\n482913",
+        ] {
+            assert_eq!(find(t), None, "{t}");
+        }
+    }
+    #[test]
+    fn compounds_are_hints_and_programs_are_not() {
+        for t in [
+            "Your codes: 482913",
+            "482913 is your logincode",
+            "Ihr Transaktionscode: 482913",
+            "Ihr Zugriffscode: 482913",
+            "Ihr Kontrollcode: 482913",
+            "Ihr Prüfcode: 482913",
+            "Je pincode is 482913",
+            "Je controlecode is 482913",
+            "Din säkerhetskod är 482913",
+            "Din sikkerhedskode er 482913",
+            "Din verifikationskode er 482913",
+            "Din bekræftelseskode er 482913",
+            "Claude Code: your login code is 482913",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+        for t in ["Claude Code\nProcessed 482913 rows", "Visual Studio Code\nBuild 482913 finished", "VS Code 482913", "Skoda 482913"] {
+            assert_eq!(find(t), None, "{t}");
+        }
+    }
+    /// It runs where the bar is drawn.
+    #[test]
+    fn a_long_text_does_not_take_long() {
+        let since = std::time::Instant::now();
+        find(&"code 482913 ".repeat(1700));
+        assert!(since.elapsed().as_secs() < 2, "{:?}", since.elapsed());
     }
     #[test]
     fn agents_send_no_codes() {
