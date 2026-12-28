@@ -64,6 +64,8 @@ const HINTS: &[&str] = &[
 
 /// How many characters may be between a hint and its code: a long sentence, but not a whole summary.
 const NEAR: usize = 60;
+/// Banks put more between them, in one sentence. In bytes, so letters outside ASCII count for more.
+const SENTENCE: usize = 120;
 
 /// Codex and T3 Code write about programs, where numbers and the word "code" mean nothing. Takes ids and names of the sender.
 pub fn from_agent(sender: &[&str]) -> bool {
@@ -159,7 +161,13 @@ pub fn find(text: &str) -> Option<String> {
     let part = |r: &[char]| r.iter().collect::<String>();
     let year = |at: usize, t: &str| like_a_year(t) && !said_to_be(&part(&bytes[..at]), &part(&bytes[at + 4..]));
     cands.extend(toks.iter().filter(|t| !t.2 && plausible(&t.1) && !year(t.0, &t.1)).map(|t| (t.0, t.1.clone())));
-    let near = |at: usize, len: usize| hints.iter().any(|&(first, last)| at <= last + 1 + NEAR && first <= at + len + NEAR);
+    let near = |at: usize, len: usize| {
+        hints.iter().any(|&(first, last)| {
+            let gap = if at > last { &bytes[last + 1..at] } else { &bytes[at + len..first.max(at + len)] };
+            let words = part(gap);
+            gap.len() <= NEAR || words.len() <= SENTENCE && !["\n", "|", ". ", "! ", "? "].iter().any(|b| words.contains(b))
+        })
+    };
     cands.retain(|(at, c)| near(*at, c.len()));
     cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs())).map(|c| c.1)
 }
@@ -281,6 +289,23 @@ mod tests {
             "Login to your account was requested from a new device in Berlin, Germany. If it was you, the code is 482913",
         ] {
             assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+    }
+    #[test]
+    fn a_long_sentence_may_hold_a_code() {
+        for t in [
+            "Your One-Time Password for adding beneficiary Ramesh Kumar with account ending 1234 on SBI Internet Banking is 482913",
+            "OTP for your transaction of INR 2,499.00 at AMAZON PAY INDIA on your HDFC Bank Credit Card ending 4521 is 482913. Do not share it",
+            "Use 482913 to approve the payment of INR 2,499.00 from your ICICI Bank account ending 4521 to Amazon Pay with this OTP",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+        for t in [
+            "Refactored the code and removed two unused modules. All tests pass on Windows and Linux, rows processed: 482913",
+            "Rows processed: 482913. All tests pass on Windows and Linux, and two unused modules are gone from the code",
+            "Refactored the code and removed two unused modules, all tests pass on Windows and Linux | rows | 482913 |",
+        ] {
+            assert_eq!(find(t), None, "{t}");
         }
     }
     #[test]
