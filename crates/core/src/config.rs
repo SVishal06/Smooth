@@ -316,7 +316,7 @@ impl Default for General {
             clock: Clock::Auto,
             week_starts_monday: true,
             welcomed: false,
-            updates: true,
+            updates: false,
         }
     }
 }
@@ -480,6 +480,12 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A look for updates would offer to put the stock program in the place of a patched one.
+    #[test]
+    fn updates_are_looked_for_only_on_request() {
+        assert!(!Config::parse("").general.updates);
+        assert!(Config::parse("[general]\nupdates = true\n").general.updates);
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
