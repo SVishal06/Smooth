@@ -120,6 +120,20 @@ pub fn merge(all: Vec<Plan>) -> Vec<Plan> {
     out
 }
 
+/// Without the limits that started over more than an hour ago: "just reset" is true for a while, but later nobody knows what was used
+/// since. One that does not say when it starts over is over once all of its time has gone by.
+pub fn known(mut all: Vec<Plan>, now: i64) -> Vec<Plan> {
+    for p in &mut all {
+        let seen = p.seen;
+        p.windows.retain(|w| {
+            let over = if w.resets_at == 0 && w.length > 0 && seen > 0 { seen + w.length } else { w.resets_at };
+            over == 0 || now <= over + 3600
+        });
+    }
+    all.retain(|p| !p.windows.is_empty());
+    all
+}
+
 fn num(v: &Value, keys: &[&str]) -> Option<f64> {
     keys.iter().find_map(|k| v.get(k)).and_then(|x| x.as_f64().or_else(|| x.as_str()?.parse().ok()))
 }
@@ -164,14 +178,11 @@ pub fn claude(json: &str, seen: i64) -> Option<Plan> {
     (!windows.is_empty()).then(|| Plan { id: "claude".into(), name: "Claude".into(), maker: "Claude".into(), windows, seen, spare: 0 })
 }
 
-/// Session files arrive in descending modification order. A later write can be
-/// unrelated to limits, so compare the readings themselves until no newer one can fit.
+/// The newest reading in some session files. A later write can be unrelated to limits, and Windows may date a file long before its last
+/// line while it is being written, so only the readings themselves are compared.
 pub fn newest_codex<T>(files: &[(i64, T)], signed_in: Option<i64>, read: impl Fn(&T) -> Option<Vec<u8>>) -> Option<Plan> {
     let mut best: Option<Plan> = None;
     for (at, file) in files {
-        if signed_in.is_some_and(|t| *at <= t) || best.as_ref().is_some_and(|p| p.seen >= *at) {
-            break;
-        }
         let Some(bytes) = read(file) else { continue };
         // File timestamps alone cannot establish which side of a sign-in a reading belongs to.
         let fallback = if signed_in.is_some() { 0 } else { *at };
@@ -378,6 +389,31 @@ mod tests {
         let files = [(120, Some(line.to_string())), (100, None), (80, Some(line.replace("01:00", "01:15"))), (70, None)];
         let newest = newest_codex(&files, None, |file| Some(file.as_ref()?.as_bytes().to_vec())).unwrap();
         assert_eq!((newest.seen, newest.windows[0].resets_at), (75, 105));
+    }
+    #[test]
+    fn a_file_can_hold_a_newer_reading_than_its_date() {
+        let line = |at: i64, used: i64| format!(r#"{{"timestamp":{at},"payload":{{"rate_limits":{{"primary":{{"used_percent":{used},"resets_at":900}}}}}}}}"#);
+        let files = [(130, line(130, 10)), (100, line(200, 92))];
+        for signed_in in [None, Some(110)] {
+            let p = newest_codex(&files, signed_in, |s| Some(s.as_bytes().to_vec())).unwrap();
+            assert_eq!((p.seen, p.windows[0].used), (200, 92.0));
+        }
+    }
+    #[test]
+    fn a_limit_long_over_is_not_shown_as_fresh() {
+        let plan = |seen, windows: &[Window]| Plan { id: "a".into(), seen, windows: windows.to_vec(), ..Default::default() };
+        let (session, week) = (win(92.0, 20_000, 18000), win(60.0, 500_000, 7 * DAY));
+        let both = || vec![plan(10_000, &[session.clone(), week.clone()])];
+        assert_eq!(known(both(), 19_999), both());
+        assert_eq!(known(both(), 23_600), both(), "just reset");
+        assert_eq!(known(both(), 23_601), [plan(10_000, std::slice::from_ref(&week))], "the other one still counts");
+        assert_eq!(known(both(), 503_601), []);
+        // Nobody said when it starts over.
+        let silent = || vec![plan(10_000, &[win(91.0, 0, 18000)])];
+        assert_eq!((known(silent(), 31_600), known(silent(), 31_601)), (silent(), vec![]));
+        for unknown in [plan(0, &[win(91.0, 0, 18000)]), plan(10_000, &[win(91.0, 0, 0)])] {
+            assert_eq!(known(vec![unknown.clone()], 1 << 40), [unknown]);
+        }
     }
     const T3: &str = r#"{"displayName":"Work","driver":"cursor","instanceId":"cursor_work","enabled":true,"auth":{"x":1},"usageLimits":{"checkedAt":"1970-01-02T00:00:10.500Z","windows":[
         {"id":"a","kind":"monthly","label":"Other Models","usedPercent":100,"resetsAt":"1970-01-03T01:00:00.000Z","windowDurationMins":44640},

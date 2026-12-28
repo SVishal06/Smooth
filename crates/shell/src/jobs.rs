@@ -438,7 +438,7 @@ pub fn limits(link: &Link, cfg: &smooth_core::config::Ai) {
             found.own.push(own.len());
             all.extend(own);
         }
-        all = usage::merge(all);
+        all = usage::known(usage::merge(all), os::util::now());
         // Claude and Codex first, accounts of one service together.
         let maker: Vec<String> = all.iter().map(|p| p.maker.clone()).collect();
         all.sort_by_key(|p| match p.id.as_str() {
@@ -488,17 +488,13 @@ fn codex_home() -> Option<PathBuf> {
 }
 fn codex(root: PathBuf, since: Option<i64>) -> Option<Plan> {
     use std::io::{Read, Seek, SeekFrom};
-    // Year, month, day: the newest folders are the last ones by name.
-    let newest = |p: &PathBuf| {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path()).collect();
-        v.sort();
-        v.reverse();
-        v
-    };
-    let days = newest(&root).into_iter().take(2).flat_map(|y| newest(&y).into_iter().take(2)).flat_map(|m| newest(&m).into_iter().take(4));
-    let mut files: Vec<_> = days.take(6).flat_map(|d| newest(&d)).filter_map(|f| Some((age(&f)?, f))).collect();
+    // Year, month, day of the start: a long session stays in an old folder, so all of them count.
+    let inside = |p: PathBuf| std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path());
+    let all = inside(root).flat_map(inside).flat_map(inside).flat_map(inside).filter(|f| f.extension().is_some_and(|e| e == "jsonl"));
+    let mut files: Vec<_> = all.filter_map(|f| Some((age(&f)?, f))).collect();
     files.sort_by_key(|f| std::cmp::Reverse(f.0));
-    files.truncate(5);
+    // Some have no limits in them.
+    files.truncate(20);
     usage::newest_codex(&files, since, |f| {
         // The limits are repeated all the time, so the end of the file is enough.
         let mut f = std::fs::File::open(f).ok()?;
@@ -536,4 +532,39 @@ pub fn choose_icon(link: &Link, id: String) {
             link.send(Msg::ChosenIcon(id, p));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn finds_the_newest_codex_reading_in_any_folder() {
+        let root = std::env::temp_dir().join(format!("smooth-codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(codex(root.clone(), None), None);
+        let write = |file: &str, at: u64, text: &str| {
+            let f = root.join(file);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, text).unwrap();
+            std::fs::File::options().write(true).open(&f).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(at)).unwrap();
+        };
+        let line = |at: i64, used: i64| format!(r#"{{"timestamp":{at},"payload":{{"rate_limits":{{"limit_id":"codex","primary":{{"used_percent":{used},"resets_at":9000}}}}}}}}"#);
+        write("2026/09/01/long.jsonl", 5000, &line(5000, 92));
+        for day in 2..=8 {
+            write(&format!("2026/09/0{day}/a.jsonl"), 1000 + day, &line(1000, 10));
+        }
+        // Written last, but without a word about the plan.
+        let other = r#"{"timestamp":6000,"payload":{"rate_limits":{"limit_id":"premium","primary":null,"secondary":null}}}"#;
+        for i in 0..6 {
+            write(&format!("2026/09/08/other{i}.jsonl"), 6000 + i, other);
+        }
+        write("2026/09/08/notes.txt", 7000, &line(7000, 1));
+        write("2026/stray.jsonl", 7000, &line(7000, 2));
+        let found = |since| codex(root.clone(), since).map(|p| (p.seen, p.windows[0].used));
+        let (any, before, after) = (found(None), found(Some(4999)), found(Some(5000)));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!((any, before, after), (Some((5000, 92.0)), Some((5000, 92.0)), None));
+    }
 }
