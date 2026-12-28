@@ -49,7 +49,7 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Wallpaper, Transparent, Solid });
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -485,6 +485,12 @@ mod tests {
     fn updates_are_looked_for_only_on_request() {
         assert!(!Config::parse("").general.updates);
         assert!(Config::parse("[general]\nupdates = true\n").general.updates);
+    }
+    #[test]
+    fn glass_can_be_transparent() {
+        let c = Config::parse("[look]\nglass = \"transparent\"");
+        assert_eq!(c.look.glass, Glass::Transparent);
+        assert_eq!(Config::parse(&toml::to_string(&c).unwrap()), c);
     }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {

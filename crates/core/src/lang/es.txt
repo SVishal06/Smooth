@@ -274,6 +274,7 @@ Like Windows = Como en Windows
 Background = Fondo
 Live blurs what is behind; wallpaper costs less = El fondo de pantalla consume menos
 Live = En vivo
+Transparent = Transparente
 Solid = Sólido
 Tint = Tinte
 How strongly the glass is coloured = Intensidad del color del cristal

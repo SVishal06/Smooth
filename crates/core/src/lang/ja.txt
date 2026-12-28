@@ -274,6 +274,7 @@ Like Windows = Windowsに合わせる
 Background = 背景
 Live blurs what is behind; wallpaper costs less = ライブは背後をぼかします。壁紙のほうが軽量です
 Live = ライブ
+Transparent = 透明
 Solid = 単色
 Tint = 色の濃さ
 How strongly the glass is coloured = ガラスに色を付ける強さ
