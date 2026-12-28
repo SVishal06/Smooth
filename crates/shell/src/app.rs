@@ -1853,7 +1853,9 @@ impl App {
             return;
         }
         let secs = Duration::from_secs(self.st.cfg.alerts.seconds as u64);
-        if self.st.cfg.alerts.codes {
+        let sender = self.st.sender(&n);
+        let agent = smooth_core::codes::from_agent(&[&n.aumid, &n.app, &sender, &self.st.app_name(&sender)]);
+        if self.st.cfg.alerts.codes && !agent {
             if let Some(d) = smooth_core::codes::find(&format!("{}\n{}", n.title, n.body)) {
                 let from = if n.title.is_empty() { n.app.clone() } else { n.title.clone() };
                 self.keep(StashKind::Code { code: d.clone(), from: from.clone() });

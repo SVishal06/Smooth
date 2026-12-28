@@ -1,11 +1,20 @@
 //! Finds one-time codes in notification text. Runs on this PC only.
 
+/// Whole words. A star stands for more letters: endings, or the first half of a compound. Languages written without spaces
+/// need none.
 const HINTS: &[&str] = &[
     "code",
     "otp",
     "one-time",
     "one time",
     "passcode",
+    "*ngscode",
+    "*heitscode",
+    "*ngskod*",
+    "einmalcode",
+    "anmeldecode",
+    "verificatiecode",
+    "inlogcode",
     "verification",
     "verify",
     "login",
@@ -13,23 +22,21 @@ const HINTS: &[&str] = &[
     "sign in",
     "sign-in",
     "2fa",
-    "kod",
-    "kodu",
-    "kodem",
+    "kod*",
     "hasło jednorazowe",
-    "weryfik",
-    "logowani",
-    "autoryz",
-    "uwierzyteln",
-    "código",
-    "codigo",
+    "*weryfik*",
+    "*logowani*",
+    "autoryz*",
+    "uwierzyteln*",
+    "código*",
+    "codigo*",
     "codice",
-    "bestätigung",
-    "bestatigung",
-    "код",
-    "kód",
-    "doğrulama",
-    "şifre",
+    "bestätigung*",
+    "bestatigung*",
+    "код*",
+    "*kód*",
+    "doğrulama*",
+    "şifre*",
     "mã xác",
     "验证码",
     "校验码",
@@ -54,6 +61,36 @@ const HINTS: &[&str] = &[
     "인증 코드",
     "확인 코드",
 ];
+
+/// How many characters may be between a hint and its code: a long sentence, but not a whole summary.
+const NEAR: usize = 60;
+
+/// Codex and T3 Code write about programs, where numbers and the word "code" mean nothing. Takes ids and names of the sender.
+pub fn from_agent(sender: &[&str]) -> bool {
+    sender.iter().map(|s| s.to_lowercase()).any(|s| s == "codex" || ["openai.codex", "t3 code", "t3code"].iter().any(|a| s.contains(a)))
+}
+
+/// Where the hints are, first and last, in characters of the text.
+fn hints(text: &str) -> Vec<(usize, usize)> {
+    // Small letters may be more, or longer, than the letters they come from.
+    let (low, from): (String, Vec<usize>) = text.chars().enumerate().flat_map(|(i, c)| c.to_lowercase().map(move |l| (l, i))).unzip();
+    // Chinese, Japanese and Korean start at U+2E80.
+    let letter = |c: Option<char>| c.is_some_and(|c| c < '\u{2e80}' && (c.is_alphanumeric() || c == '_'));
+    let mut found = vec![];
+    for h in HINTS {
+        let word = h.trim_matches('*');
+        for (at, _) in low.match_indices(word) {
+            let (before, after) = (&low[..at], &low[at + word.len()..]);
+            let starts = h.starts_with('*') || !(letter(before.chars().next_back()) && letter(word.chars().next()));
+            let ends = h.ends_with('*') || !(letter(word.chars().next_back()) && letter(after.chars().next()));
+            if starts && ends {
+                let first = before.chars().count();
+                found.push((from[first], from[first + word.chars().count() - 1]));
+            }
+        }
+    }
+    found
+}
 
 fn like_a_year(tok: &str) -> bool {
     tok.len() == 4 && tok.bytes().all(|c| c.is_ascii_digit()) && (tok.starts_with("19") || tok.starts_with("20"))
@@ -80,18 +117,8 @@ fn said_to_be(before: &str, after: &str) -> bool {
 }
 
 pub fn find(text: &str) -> Option<String> {
-    let low = text.to_lowercase();
-    if !HINTS.iter().any(|h| low.contains(h)) {
-        return None;
-    }
-    // Places are counted in characters of the text, but `find` counts bytes of the small letters.
-    let first = HINTS.iter().filter_map(|h| low.find(h)).min().unwrap_or(0);
-    let mut end = 0;
-    let before = |c: &char| {
-        end += c.to_lowercase().map(char::len_utf8).sum::<usize>();
-        end <= first
-    };
-    let hint_at = text.chars().take_while(before).count();
+    let hints = hints(text);
+    let hint_at = hints.iter().map(|h| h.0).min()?;
     let bytes: Vec<char> = text.chars().collect();
     let mut toks: Vec<(usize, String, bool)> = Vec::new();
     let mut i = 0;
@@ -132,6 +159,8 @@ pub fn find(text: &str) -> Option<String> {
     let part = |r: &[char]| r.iter().collect::<String>();
     let year = |at: usize, t: &str| like_a_year(t) && !said_to_be(&part(&bytes[..at]), &part(&bytes[at + 4..]));
     cands.extend(toks.iter().filter(|t| !t.2 && plausible(&t.1) && !year(t.0, &t.1)).map(|t| (t.0, t.1.clone())));
+    let near = |at: usize, len: usize| hints.iter().any(|&(first, last)| at <= last + 1 + NEAR && first <= at + len + NEAR);
+    cands.retain(|(at, c)| near(*at, c.len()));
     cands.into_iter().min_by_key(|(at, c)| (c.len() != 6, (*at as i64 - hint_at as i64).abs())).map(|c| c.1)
 }
 
@@ -193,6 +222,74 @@ mod tests {
     fn ignores() {
         for t in ["Meeting at 14:30 in room 204512", "Your code review is ready, 2026", "Kod rabatowy na zakupy za 199,99 zł", "Login from 192.168.1.10", "Order #123456 login to view"] {
             assert_eq!(find(t), None, "{t}");
+        }
+    }
+    #[test]
+    fn hints_are_whole_words() {
+        for t in [
+            "Codex finished: 482913 rows",
+            "Encoded 482913 frames",
+            "The decoder read 482913 bytes",
+            "Postcode 482913",
+            "Barcode 482913",
+            "VSCode build 482913",
+            "status_code 482913",
+            "Auftragsbestätigung 482913",
+        ] {
+            assert_eq!(find(t), None, "{t}");
+        }
+        for t in [
+            "Kodunuz: 482913",
+            "Zaloguj się kodem 482913",
+            "Użyj 482913, aby zweryfikować konto",
+            "Код: 482913",
+            "Не сообщайте никому код482913",
+            "Введите 482913 для подтверждения кода",
+            "Az Ön ellenőrzőkódja: 482913",
+            "Ihr Sicherheitscode lautet 482913",
+            "482913 ist Ihr Bestätigungscode",
+            "Ihr Einmalcode: 482913",
+            "Je verificatiecode is 482913",
+            "Din verifieringskod är 482913",
+            "Din engangskode er 482913",
+            "Şifreniz: 482913",
+            "Tu código de verificación es 482913",
+            "Il tuo codice è 482913",
+            "Votre code de connexion : 482913",
+            "Google验证码482913",
+            "OTPは482913です",
+            "OTP는 482913 입니다",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+    }
+    #[test]
+    fn codes_are_near_a_hint() {
+        for t in [
+            "Refactored the code and removed two unused modules. All tests pass on Windows and Linux.\n| rows | 482913 |",
+            "| rows | 482913 |\nAll tests pass on Windows and Linux, and two unused modules are gone. Next up: the code",
+            "İİİİ code İİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİİ 482913",
+        ] {
+            assert_eq!(find(t), None, "{t}");
+        }
+        for t in [
+            "Your verification code for signing in to your Microsoft account is: 482913",
+            "Use the code below to finish signing in to Contoso Learning Platform:\n482913",
+            "482913 is your Facebook account recovery and confirmation code",
+            "Dear Customer, 482913 is your SECRET OTP for a transaction of INR 2,499.00 on your card ending 4521",
+            "Your WhatsApp code: 482-913\nDon't share this code with others",
+            "Login to your account was requested from a new device in Berlin, Germany. If it was you, the code is 482913",
+        ] {
+            assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
+        }
+    }
+    #[test]
+    fn agents_send_no_codes() {
+        for s in [["OpenAI.Codex_2p2nqsd0c76g0!App", "ChatGPT"], ["", "Codex"], ["com.t3tools.t3code", ""], ["x", "T3 Code (Alpha)"]] {
+            assert!(from_agent(&s), "{s:?}");
+        }
+        for s in [["OpenAI.ChatGPT-Desktop_2p2nqsd0c76g0!ChatGPT", "ChatGPT"], ["Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", "Terminal"], ["", ""]] {
+            assert!(!from_agent(&s), "{s:?}");
         }
     }
 }
