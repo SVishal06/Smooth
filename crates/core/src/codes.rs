@@ -164,7 +164,7 @@ pub fn find(text: &str) -> Option<String> {
     let near = |at: usize, len: usize| {
         hints.iter().any(|&(first, last)| {
             let gap = if at > last { &bytes[last + 1..at] } else { &bytes[at + len..first.max(at + len)] };
-            let words = part(gap);
+            let words = part(gap).replace("Rs. ", "Rs ");
             gap.len() <= NEAR || words.len() <= SENTENCE && !["\n", "|", ". ", "! ", "? "].iter().any(|b| words.contains(b))
         })
     };
@@ -296,6 +296,7 @@ mod tests {
         for t in [
             "Your One-Time Password for adding beneficiary Ramesh Kumar with account ending 1234 on SBI Internet Banking is 482913",
             "OTP for your transaction of INR 2,499.00 at AMAZON PAY INDIA on your HDFC Bank Credit Card ending 4521 is 482913. Do not share it",
+            "OTP for your transaction of Rs. 2,499.00 at AMAZON PAY INDIA on your HDFC Bank Credit Card ending 4521 is 482913. Do not share it",
             "Use 482913 to approve the payment of INR 2,499.00 from your ICICI Bank account ending 4521 to Amazon Pay with this OTP",
         ] {
             assert_eq!(find(t).as_deref(), Some("482913"), "{t}");
